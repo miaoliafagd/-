@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>苗栗農漁會管理系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .admin-only { display: none !important; }
+        body.is-admin .admin-only { display: flex !important; }
+        .editable-input { border: 1px solid transparent; width: 100%; border-radius: 8px; padding: 4px 8px; }
+        body.is-admin .editable-input { border: 1px dashed #cbd5e1; background: #fff; }
+        /* 針對手機鍵盤優化 */
+        input:focus { outline: 2px solid #10b981; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 pb-10">
+
+    <header class="sticky top-0 z-50 bg-emerald-900 text-white shadow-xl px-4 py-3">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div onclick="location.reload()" class="flex items-center gap-2">
+                <i class="fas fa-leaf text-xl text-emerald-400"></i>
+                <h1 id="ui_title" class="text-lg font-black tracking-tight">苗栗農漁會管理系統</h1>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="toggleAdmin()" id="lockBtn" class="w-10 h-10 flex items-center justify-center bg-white/10 rounded-full">
+                    <i class="fas fa-lock text-sm"></i>
+                </button>
+                <button onclick="exportExcel()" class="bg-emerald-500 text-white px-3 py-1 rounded-lg text-sm font-bold shadow-lg">
+                    <i class="fas fa-file-excel"></i> 匯出
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto p-4">
+        <div id="mainView">
+            <div class="flex justify-between items-center mb-4 mt-2">
+                <p class="text-xs font-bold text-slate-400 uppercase tracking-widest"><i class="fas fa-map-marker-alt"></i> 依地理順序排序 (農會→漁會)</p>
+                <button onclick="openSettings()" class="admin-only text-emerald-600 text-xs font-bold underline">介面設定</button>
+            </div>
+            <div class="grid grid-cols-1 gap-3" id="unitGrid"></div>
+        </div>
+
+        <div id="editView" class="hidden">
+            <button onclick="goBack()" class="mb-4 text-slate-400 font-bold flex items-center gap-2">
+                <i class="fas fa-arrow-left"></i> 返回列表
+            </button>
+            <div class="bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
+                <div class="bg-emerald-800 p-6">
+                    <input type="text" id="curUnitName" readonly class="editable-input text-2xl font-black text-white bg-transparent outline-none">
+                </div>
+                <div id="editList" class="p-6 space-y-8"></div>
+                <div class="p-6 border-t admin-only">
+                    <button onclick="addCat()" class="w-full bg-slate-100 text-slate-600 py-3 rounded-xl font-bold border-2 border-dashed border-slate-300">+ 增加新類別</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="setModal" class="hidden fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-6">
+        <div class="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+            <h3 class="font-black text-xl mb-4">系統權限設定</h3>
+            <div class="space-y-4">
+                <div class="bg-slate-50 p-3 rounded-xl">
+                    <label class="text-[10px] font-bold text-slate-400 block mb-1">修改系統標題</label>
+                    <input type="text" id="set_title" class="w-full bg-transparent border-b-2 border-emerald-500 py-1 outline-none font-bold">
+                </div>
+                <div class="bg-slate-50 p-3 rounded-xl">
+                    <label class="text-[10px] font-bold text-slate-400 block mb-1">修改管理密碼</label>
+                    <input type="text" id="set_pass" class="w-full bg-transparent border-b-2 border-emerald-500 py-1 outline-none font-bold">
+                </div>
+                <button onclick="saveSettings()" class="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold shadow-lg">儲存設定</button>
+                <button onclick="document.getElementById('setModal').classList.add('hidden')" class="w-full text-slate-400 font-bold py-2">關閉</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let settings = JSON.parse(localStorage.getItem('ml_set')) || { title: "苗栗農漁會管理系統", pass: "8888" };
+        let isAdmin = false;
+
+        const rawData = [
+            { n: "苗栗縣農會", c: [{ t: "重點獎項", l: ["農金獎人才培訓獎"] }] },
+            { n: "竹南鎮農會", c: [{ t: "重點獎項", l: ["信用部金安獎"] }] },
+            { n: "頭份市農會", c: [{ t: "重點獎項", l: ["農金獎卓越獎","蜂蜜評鑑頭等獎"] }] },
+            { n: "造橋鄉農會", c: [{ t: "重點獎項", l: ["全國南瓜評鑑特等獎"] }] },
+            { n: "三灣鄉農會", c: [{ t: "重點獎項", l: ["三灣梨評鑑特等獎"] }] },
+            { n: "南庄鄉農會", c: [{ t: "重點獎項", l: ["全國紅茶金牌獎"] }] },
+            { n: "頭屋鄉農會", c: [{ t: "重點獎項", l: ["大坑茶葉評鑑優良"] }] },
+            { n: "苗栗市農會", c: [{ t: "重點獎項", l: ["貓裏紅茶評鑑金獎"] }] },
+            { n: "公館鄉農會", c: [{ t: "重點獎項", l: ["紅棗產地標章認證"] }] },
+            { n: "獅潭鄉農會", c: [{ t: "重點獎項", l: ["全國仙草品質評鑑特優"] }] },
+            { n: "大湖地區農會", c: [{ t: "重點獎項", l: ["大湖草莓酒世界金牌"] }] },
+            { n: "泰安鄉農會", c: [{ t: "重點獎項", l: ["全國甜柿評鑑卓越獎"] }] },
+            { n: "後龍鎮農會", c: [{ t: "重點獎項", l: ["全國西瓜評鑑冠軍"] }] },
+            { n: "西湖鄉農會", c: [{ t: "重點獎項", l: ["文旦柚全國特等獎"] }] },
+            { n: "銅鑼鄉農會", c: [{ t: "重點獎項", l: ["全國績優產銷班"] }] },
+            { n: "通霄鎮農會", c: [{ t: "重點獎項", l: ["彩虹玉米農村好物獎"] }] },
+            { n: "苑裡鎮農會", c: [{ t: "重點獎項", l: ["農金獎特優(全國第一)"] }] },
+            { n: "三義鄉農會", c: [{ t: "重點獎項", l: ["三義苦茶油農村好物"] }] },
+            { n: "卓蘭鎮農會", c: [{ t: "重點獎項", l: ["葡萄評鑑金質獎"] }] },
+            { n: "南龍區漁會", c: [{ t: "重點獎項", l: ["全國優質烏魚子金鑽獎"] }] },
+            { n: "通苑區漁會", c: [{ t: "重點獎項", l: ["全國大閘蟹評鑑特等獎"] }] }
+        ];
+
+        let db = JSON.parse(localStorage.getItem('ml_db')) || rawData;
+        let curIdx = -1;
+
+        function applySet() {
+            document.getElementById('ui_title').innerText = settings.title;
+            document.title = settings.title;
+        }
+
+        function toggleAdmin() {
+            if(!isAdmin) {
+                const p = prompt("請輸入管理密碼");
+                if(p === settings.pass) {
+                    isAdmin = true;
+                    document.body.classList.add('is-admin');
+                    document.getElementById('lockBtn').innerHTML = '<i class="fas fa-unlock"></i>';
+                    document.getElementById('lockBtn').classList.add('bg-amber-500');
+                    alert("編輯權限已解鎖");
+                } else { alert("密碼錯誤"); }
+            } else {
+                isAdmin = false;
+                document.body.classList.remove('is-admin');
+                document.getElementById('lockBtn').innerHTML = '<i class="fas fa-lock"></i>';
+                document.getElementById('lockBtn').classList.remove('bg-amber-500');
+            }
+            renderGrid();
+        }
+
+        function renderGrid() {
+            const g = document.getElementById('unitGrid');
+            g.innerHTML = '';
+            db.forEach((u, i) => {
+                const isF = u.n.includes('漁會');
+                g.innerHTML += `
+                    <div onclick="showEdit(${i})" class="bg-white p-4 rounded-2xl flex justify-between items-center shadow-sm border border-slate-100">
+                        <div class="flex items-center gap-3">
+                            <div class="w-1 h-8 ${isF?'bg-blue-400':'bg-emerald-500'} rounded-full"></div>
+                            <span class="font-bold text-slate-700">${u.n}</span>
+                        </div>
+                        <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
+                    </div>`;
+            });
+        }
+
+        function showEdit(i) {
+            curIdx = i;
+            document.getElementById('mainView').classList.add('hidden');
+            document.getElementById('editView').classList.remove('hidden');
+            document.getElementById('curUnitName').value = db[i].n;
+            document.getElementById('curUnitName').readOnly = !isAdmin;
+            renderList();
+        }
+
+        function renderList() {
+            const list = document.getElementById('editList');
+            list.innerHTML = '';
+            db[curIdx].c.forEach((cat, ci) => {
+                let items = '';
+                cat.l.forEach((item, ai) => {
+                    items += `
+                        <div class="flex items-center gap-2 group">
+                            <input type="text" value="${item}" ${isAdmin?'':'readonly'} onchange="db[${curIdx}].c[${ci}].l[${ai}]=this.value;saveDB()" class="editable-input text-sm text-slate-600">
+                            <button onclick="delItem(${ci},${ai})" class="admin-only text-red-200"><i class="fas fa-minus-circle"></i></button>
+                        </div>`;
+                });
+                list.innerHTML += `
+                    <div class="space-y-3">
+                        <div class="flex justify-between items-center border-b pb-1">
+                            <input type="text" value="${cat.t}" ${isAdmin?'':'readonly'} onchange="db[${curIdx}].c[${ci}].t=this.value;saveDB()" class="editable-input font-black text-emerald-800">
+                            <button onclick="addItem(${ci})" class="admin-only bg-emerald-600 text-white w-6 h-6 rounded-full text-xs">+</button>
+                        </div>
+                        <div class="space-y-2">${items}</div>
+                    </div>`;
+            });
+        }
+
+        function addItem(ci) { db[curIdx].c[ci].l.push("新獎項內容..."); saveDB(); renderList(); }
+        function addCat() { db[curIdx].c.push({ t: "新類別", l: ["新獎項..."] }); saveDB(); renderList(); }
+        function delItem(ci, ai) { db[curIdx].c[ci].l.splice(ai, 1); saveDB(); renderList(); }
+        function saveDB() { 
+            if(isAdmin) db[curIdx].n = document.getElementById('curUnitName').value;
+            localStorage.setItem('ml_db', JSON.stringify(db)); 
+        }
+        function goBack() { saveDB(); document.getElementById('mainView').classList.remove('hidden'); document.getElementById('editView').classList.add('hidden'); renderGrid(); }
+
+        function openSettings() {
+            document.getElementById('setModal').classList.remove('hidden');
+            document.getElementById('set_title').value = settings.title;
+            document.getElementById('set_pass').value = settings.pass;
+        }
+        function saveSettings() {
+            settings.title = document.getElementById('set_title').value;
+            settings.pass = document.getElementById('set_pass').value;
+            localStorage.setItem('ml_set', JSON.stringify(settings));
+            applySet();
+            document.getElementById('setModal').classList.add('hidden');
+            alert("設定已儲存");
+        }
+
+        function exportExcel() {
+            let data = [];
+            db.forEach(u => u.c.forEach(c => c.l.forEach(l => data.push({ "單位": u.n, "類別": c.t, "獎項內容": l }))));
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "苗栗農漁會");
+            XLSX.writeFile(wb, `${settings.title}.xlsx`);
+        }
+
+        applySet();
+        renderGrid();
+    </script>
+</body>
+</html>
